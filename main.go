@@ -1,3 +1,4 @@
+
 package main
 
 import (
@@ -7,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"time" // PHASE 8
 )
 
 type Job struct {
@@ -19,9 +21,13 @@ type CreateJobRequest struct {
 	Name string `json:"name"`
 }
 
+// Global variables
 var jobs = []Job{}
 var nextID = 1
 var mu sync.Mutex
+
+// PHASE 8: Buffered channel
+var jobQueue = make(chan int, 100)
 
 func homeHandler(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintln(w, "Welcome to GoQueue!")
@@ -38,8 +44,10 @@ func jobsHandler(w http.ResponseWriter, r *http.Request) {
 	case http.MethodGet:
 
 		mu.Lock()
+
 		result := make([]Job, len(jobs))
 		copy(result, jobs)
+
 		mu.Unlock()
 
 		w.Header().Set("Content-Type", "application/json")
@@ -74,18 +82,63 @@ func jobsHandler(w http.ResponseWriter, r *http.Request) {
 
 		mu.Unlock()
 
+		
+		jobQueue <- job.ID
+
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusCreated)
 
 		json.NewEncoder(w).Encode(job)
 
 	default:
+
 		w.Header().Set("Allow", "GET, POST")
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 	}
 }
 
+
+func updateJobStatus(jobID int, status string) {
+
+	mu.Lock()
+	defer mu.Unlock()
+
+	for i := range jobs {
+
+		if jobs[i].ID == jobID {
+
+			jobs[i].Status = status
+			return
+		}
+	}
+}
+
+
+func worker(workerID int) {
+
+	for jobID := range jobQueue {
+
+		fmt.Printf("Worker %d picked up job %d\n",
+			workerID, jobID)
+
+		updateJobStatus(jobID, "processing")
+
+		time.Sleep(5 * time.Second)
+
+		updateJobStatus(jobID, "completed")
+
+		fmt.Printf("Worker %d completed job %d\n",
+			workerID, jobID)
+	}
+}
+
 func main() {
+
+	
+	for i := 1; i <= 3; i++ {
+		go worker(i)
+	}
+
 	http.HandleFunc("/", homeHandler)
 	http.HandleFunc("/health", healthHandler)
 	http.HandleFunc("/jobs", jobsHandler)
